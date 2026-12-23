@@ -1,6 +1,12 @@
 // Tools executed immediately during the agent loop - everything else is queued as a proposal
 export const aiReadToolNames = ['get_entity_type', 'search_entities', 'get_entity', 'get_file_url', 'get_entity_history']
 
+// What one change_entities call can do - no add_file, since upload links expire before many files could be sent
+export const aiBulkOperationTypes = ['create_entity', 'update_entity', 'delete_entity', 'delete_property', 'create_entity_type', 'create_property_definition']
+
+// The most operations one change_entities call takes
+export const aiBulkOperationLimit = 100
+
 // Schema for multilingual definition texts (label, label_plural, description, group) - one item per language
 function multilingualTextSchema (description) {
   return {
@@ -292,8 +298,35 @@ export const aiMcpCreateEntityDefinition = {
   }
 }
 
-// Write tools offered only over MCP - their result asks the client to send bytes afterwards, which the built-in chat can't do
+// Write tools offered only over MCP - the built-in chat already proposes its changes as one batch, and can't send the bytes add_file asks for
 export const aiMcpToolDefinitions = [
+  {
+    type: 'function',
+    function: {
+      name: 'change_entities',
+      description: `Make up to ${aiBulkOperationLimit} changes in one call, approved once and shown to the user as one card. You MUST use it whenever you are about to make two or more changes in a row - NEVER call the single write tools repeatedly, since every single call asks for its own approval and shows the user its own widget. Split more than ${aiBulkOperationLimit} changes into as few calls as possible. Operations run in order. "$n" stands for the entity that operation n created or changed, counted from 1, wherever a create or update operation expects an entity id or type name - so a parent and its children, or a type and its property definitions, fit in one call. All operations are validated first and nothing is written if one is invalid; validation messages count operations from 0. If an operation fails while running, the ones before it stay saved, the rest are not tried, and error.operation in the result is its number counted from 1. Takes no files - use create_entity or add_file for those.`,
+      parameters: {
+        type: 'object',
+        properties: {
+          operations: {
+            type: 'array',
+            description: 'Changes to make, in order',
+            minItems: 1,
+            maxItems: aiBulkOperationLimit,
+            items: {
+              type: 'object',
+              properties: {
+                op: { type: 'string', enum: aiBulkOperationTypes, description: 'Name of the write tool this change would otherwise use' },
+                params: { type: 'object', description: 'That tool\'s arguments, without db and language - e.g. { "_id": "...", "properties": [{ "type": "status", "valueId": "...", "string": "done" }] } for update_entity', additionalProperties: true }
+              },
+              required: ['op', 'params']
+            }
+          }
+        },
+        required: ['operations']
+      }
+    }
+  },
   {
     type: 'function',
     function: {

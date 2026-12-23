@@ -1,19 +1,19 @@
 const operationTypes = ['create_entity_type', 'create_property_definition', 'create_entity', 'update_entity', 'add_file', 'delete_entity', 'delete_property']
 const deleteOperationTypes = ['delete_entity', 'delete_property']
 const namePattern = /^[a-z][a-z0-9_]*$/
-const tempIdPattern = /^\$\d+$/
+const tempIdPattern = /^\$[1-9]\d*$/
 const propertyValueFields = ['string', 'number', 'boolean', 'reference', 'date', 'datetime', 'counter']
 const fileValueFields = ['filename', 'filesize', 'filetype']
 
 // How long an add_file upload URL stays valid - long enough for the user to approve the upload step
 const fileUploadSeconds = 600
 
-// Validates a proposed operations array — throws createError 400 on any violation. files lets create_entity carry file values, for callers that can send the bytes afterwards
-export function aiValidateOperations (operations, { files = false } = {}) {
-  if (!Array.isArray(operations) || operations.length < 1 || operations.length > 25) {
+// Validates a proposed operations array — throws createError 400 on any violation. files lets create_entity carry file values, for callers that can send the bytes afterwards; max is the most operations the caller takes at once
+export function aiValidateOperations (operations, { files = false, max = 25 } = {}) {
+  if (!Array.isArray(operations) || operations.length < 1 || operations.length > max) {
     throw createError({
       statusCode: 400,
-      statusMessage: 'Operations must be an array of 1 to 25 items'
+      statusMessage: `Operations must be an array of 1 to ${max} items`
     })
   }
 

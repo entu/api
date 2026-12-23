@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- MCP Apps change card served by utils/mcp.js as ui://entu/change.html; shows one write tool result. Data is untrusted, so it is only ever set as textContent. -->
+<!-- MCP Apps change card served by utils/mcp.js as ui://entu/change.html; shows one write tool result, a change_entities one as a list of its changes. Data is untrusted, so it is only ever set as textContent. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -142,6 +142,39 @@
   .arrow { margin: 0 6px; color: var(--text-muted); }
   .new { color: var(--created); }
 
+  #writes { margin-top: 10px; }
+
+  details { border-top: 1px solid var(--border); }
+
+  summary {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 0;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker { display: none; }
+
+  summary::before {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    content: "›";
+  }
+
+  details[open] > summary::before { transform: rotate(90deg); }
+
+  .item-name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .item-body { padding: 0 0 10px 14px; }
+  .item-body > :first-child { margin-top: 0; }
+  .item-body > button { margin-top: 8px; }
+
   .error {
     margin: 8px 0 0;
     color: var(--deleted);
@@ -181,6 +214,7 @@
 <p id="description" class="description" hidden></p>
 <p id="error" class="error" hidden></p>
 <table id="changes" hidden><tbody></tbody></table>
+<div id="writes" hidden></div>
 <button id="more" class="more" type="button" hidden></button>
 
 <script>
@@ -191,6 +225,9 @@
       changed: 'Changed',
       deleted: 'Deleted',
       failed: 'Not saved',
+      saved: 'Saved',
+      partlySaved: 'Partly saved',
+      stopped: (operation, total) => `Stopped at change ${operation} of ${total}, the rest were not tried:`,
       cancelled: 'Cancelled',
       yes: 'Yes',
       no: 'No',
@@ -204,6 +241,9 @@
       changed: 'Muudetud',
       deleted: 'Kustutatud',
       failed: 'Salvestamata',
+      saved: 'Salvestatud',
+      partlySaved: 'Osaliselt salvestatud',
+      stopped: (operation, total) => `Peatus ${operation}. muudatusel ${total}-st, ülejäänuid ei proovitud:`,
       cancelled: 'Katkestatud',
       yes: 'Jah',
       no: 'Ei',
@@ -353,6 +393,12 @@
       return
     }
 
+    if (data.writes) {
+      renderWrites(data)
+
+      return
+    }
+
     renderBadge(data.action, t[data.action] || data.action)
 
     document.getElementById('type').textContent = pickLabel(data.typeLabel) || data.type || ''
@@ -367,7 +413,60 @@
     }
 
     renderChanges(data.changes || [])
-    renderOpenButton(data.url)
+    renderOpenButton(document.getElementById('open'), data.url)
+  }
+
+  // Renders a change_entities result - how many entities were created, changed and deleted, where the run stopped, and a row per finished change
+  function renderWrites (data) {
+    const list = document.getElementById('writes')
+    const counts = ['created', 'changed', 'deleted']
+      .map((action) => ({ action, count: data.writes.filter((write) => write.action === action).length }))
+      .filter((item) => item.count > 0)
+
+    renderBadge(data.error ? 'deleted' : 'created', data.error ? t.partlySaved : t.saved)
+    showText('error', data.error && `${t.stopped(data.error.operation, data.total)} ${data.error.message}`)
+
+    document.getElementById('name').textContent = counts.map((item) => `${t[item.action]} ${item.count}`).join(' · ')
+
+    list.replaceChildren(...data.writes.map(writeRow))
+    list.hidden = false
+
+    collapseRows([...list.children])
+  }
+
+  // Builds one finished change of a list - its entity, opening to the values written or removed
+  function writeRow (write) {
+    const row = document.createElement('details')
+    const summary = document.createElement('summary')
+    const body = element('div', 'item-body', '')
+
+    summary.append(
+      element('span', `badge ${write.action}`, t[write.action] || write.action),
+      element('span', write.action === 'deleted' ? 'item-name deleted-name' : 'item-name', write.name || write._id || ''),
+      element('span', 'type', pickLabel(write.typeLabel) || write.type || '')
+    )
+
+    if (write.changes?.length) {
+      const table = document.createElement('table')
+
+      table.append(...changeRows(write.changes))
+      body.append(table)
+    }
+    else {
+      body.append(element('p', 'description', write.description || ''))
+    }
+
+    if (write.url) {
+      const button = document.createElement('button')
+
+      button.type = 'button'
+      renderOpenButton(button, write.url)
+      body.append(button)
+    }
+
+    row.append(summary, body)
+
+    return row
   }
 
   // Picks the label in the host's language, then a language-neutral one, then any
@@ -390,23 +489,33 @@
   // One row per property, its label shown once above every changed value; long lists start collapsed
   function renderChanges (changes) {
     const table = document.getElementById('changes')
-    const body = table.querySelector('tbody')
-    const more = document.getElementById('more')
-    const groups = groupByProperty(changes)
+    const rows = changeRows(changes)
 
+    table.querySelector('tbody').replaceChildren(...rows)
+    table.hidden = rows.length === 0
+
+    collapseRows(rows)
+  }
+
+  // Builds the table rows for one entity's changes
+  function changeRows (changes) {
     hasLanguages = changes.some((change) => change.language)
-    body.replaceChildren(...groups.map(propertyRow))
-    table.hidden = groups.length === 0
 
-    more.hidden = groups.length <= collapsedRowCount
-    more.onclick = () => setExpanded(!isExpanded)
+    return groupByProperty(changes).map(propertyRow)
+  }
 
-    setExpanded(false)
+  // Starts a list collapsed to its first rows, with the toggle shown only when there are more
+  function collapseRows (rows) {
+    const more = document.getElementById('more')
+
+    more.hidden = rows.length <= collapsedRowCount
+    more.onclick = () => setExpanded(rows, !isExpanded)
+
+    setExpanded(rows, false)
   }
 
   // Shows every row or only the first few, and relabels the toggle to match
-  function setExpanded (expanded) {
-    const rows = document.querySelectorAll('#changes tbody tr')
+  function setExpanded (rows, expanded) {
     const more = document.getElementById('more')
 
     isExpanded = expanded
@@ -517,10 +626,8 @@
     return String(value)
   }
 
-  // Shows the header's Open in Entu button when the entity still exists
-  function renderOpenButton (url) {
-    const button = document.getElementById('open')
-
+  // Sets up an Open in Entu button, shown only when the entity still exists
+  function renderOpenButton (button, url) {
     button.hidden = !url
     button.textContent = t.open
     button.onclick = () => openLink(url)
