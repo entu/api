@@ -144,13 +144,16 @@
 
   #writes { margin-top: 10px; }
 
-  details { border-top: 1px solid var(--border); }
+  .item { border-top: 1px solid var(--border); }
 
-  summary {
+  .item-header {
     display: flex;
     align-items: baseline;
     gap: 8px;
     padding: 6px 0;
+  }
+
+  summary {
     cursor: pointer;
     list-style: none;
   }
@@ -378,17 +381,40 @@
     renderBadge('pending', `${t.pending}…`)
   }
 
+  // The result's data - from the JSON text when the host leaves out structuredContent, where a change_entities result lists its changes without their values
+  function resultData (result) {
+    if (result?.structuredContent) return result.structuredContent
+
+    try {
+      const data = JSON.parse(result.content.find((item) => item.type === 'text').text)
+
+      return data.results ? { ...data, writes: data.results } : data
+    }
+    catch {
+      return undefined
+    }
+  }
+
   // Renders a finished write - its entity, every written or removed value, and a link back to Entu
   function renderResult (result) {
-    const data = result?.structuredContent
+    const data = resultData(result)
+    const text = result?.content?.find((item) => item.type === 'text')?.text
 
     lastResult = result
     // The conversation's language, which the model passes with the call, before the host's interface language
     applyLanguage(texts[data?.language] ? data.language : callLanguage || hostLanguage)
 
-    if (result?.isError || !data) {
+    if (result?.isError) {
       renderBadge('deleted', t.failed)
-      showText('error', result?.content?.find((item) => item.type === 'text')?.text)
+      showText('error', text)
+
+      return
+    }
+
+    // Only isError means a failed write, so a result that can't be read is still shown as saved
+    if (!data) {
+      renderBadge('created', t.saved)
+      showText('description', text)
 
       return
     }
@@ -434,10 +460,11 @@
     collapseRows([...list.children])
   }
 
-  // Builds one finished change of a list - its entity, opening to the values written or removed
+  // Builds one finished change of a list - its entity, opening to the values written or removed when the result has them
   function writeRow (write) {
-    const row = document.createElement('details')
-    const summary = document.createElement('summary')
+    const hasDetails = Boolean(write.changes?.length || write.description || write.url)
+    const row = document.createElement(hasDetails ? 'details' : 'div')
+    const summary = document.createElement(hasDetails ? 'summary' : 'div')
     const body = element('div', 'item-body', '')
 
     summary.append(
@@ -445,6 +472,15 @@
       element('span', write.action === 'deleted' ? 'item-name deleted-name' : 'item-name', write.name || write._id || ''),
       element('span', 'type', pickLabel(write.typeLabel) || write.type || '')
     )
+
+    row.className = 'item'
+    summary.className = 'item-header'
+
+    if (!hasDetails) {
+      row.append(summary)
+
+      return row
+    }
 
     if (write.changes?.length) {
       const table = document.createElement('table')
